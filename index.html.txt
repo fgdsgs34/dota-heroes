@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dota 2 Heroes</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; background: #1a1a1a; color: white; padding: 15px; margin: 0; }
+        #search { width: 100%; padding: 10px; margin-bottom: 12px; border-radius: 8px; border: 1px solid #444; background: #2c2c2c; color: white; font-size: 16px; box-sizing: border-box; }
+        .role-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 15px; }
+        .role-btn { background: #2c2c2c; color: #aaa; border: 1px solid #444; padding: 6px 12px; border-radius: 20px; font-size: 13px; cursor: pointer; }
+        .role-btn.active { background: #4a90e2; color: white; border-color: #4a90e2; }
+        .heroes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 10px; }
+        .hero-card { background: #2c2c2c; border-radius: 8px; padding: 8px; text-align: center; cursor: pointer; }
+        .hero-card img { width: 100%; border-radius: 6px; margin-bottom: 5px; }
+        .hero-name { font-size: 12px; font-weight: bold; }
+        #hero-detail { display: none; }
+        #hero-detail.active { display: block; }
+        #heroes-list.hidden { display: none; }
+        .back-btn { background: #4a90e2; color: white; border: none; padding: 10px 20px; border-radius: 8px; font-size: 16px; cursor: pointer; margin-bottom: 20px; }
+        .hero-header { text-align: center; margin-bottom: 20px; }
+        .hero-header img { width: 200px; border-radius: 12px; }
+        .hero-header h2 { margin: 10px 0; }
+        .stats-section { background: #2c2c2c; padding: 15px; border-radius: 12px; margin-bottom: 15px; }
+        .stats-section h3 { margin-top: 0; color: #4a90e2; }
+        .rank-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #444; }
+        .rank-row:last-child { border-bottom: none; }
+        .wr-bar { background: #444; height: 20px; border-radius: 4px; overflow: hidden; margin-top: 5px; }
+        .wr-fill { background: linear-gradient(90deg, #e74c3c, #f39c12, #27ae60); height: 100%; }
+        .role-tag { display: inline-block; background: #4a90e2; color: white; padding: 4px 10px; border-radius: 12px; margin: 3px; font-size: 13px; }
+        .build-phase { margin-bottom: 20px; }
+        .build-phase h4 { margin: 0 0 10px 0; font-size: 14px; padding: 8px 12px; border-radius: 8px; }
+        .phase-early h4 { background: #27ae60; }
+        .phase-mid h4 { background: #f39c12; color: #000; }
+        .phase-late h4 { background: #e74c3c; }
+        .items-row { display: flex; flex-wrap: wrap; gap: 8px; padding: 5px 0; }
+        .item-box { background: #1a1a1a; border-radius: 8px; padding: 6px; text-align: center; width: 90px; }
+        .item-box img { width: 64px; height: 48px; object-fit: contain; }
+        .item-box .item-name { font-size: 10px; margin-top: 4px; line-height: 1.2; }
+        .item-box .item-wr { font-size: 10px; color: #27ae60; font-weight: bold; }
+        .item-box .item-time { font-size: 9px; color: #888; }
+        .loading-items { text-align: center; padding: 20px; color: #888; }
+    </style>
+</head>
+<body>
+    <div id="heroes-list">
+        <input type="text" id="search" placeholder="Поиск героя...">
+        <div class="role-filters" id="role-filters"></div>
+        <div id="heroes-container" class="heroes-grid">Загрузка...</div>
+    </div>
+
+    <div id="hero-detail">
+        <button class="back-btn" onclick="showList()">← Назад к списку</button>
+        <div class="hero-header">
+            <img id="detail-img" src="" alt="">
+            <h2 id="detail-name"></h2>
+            <p id="detail-attr"></p>
+        </div>
+        
+        <div class="stats-section">
+            <h3>🎭 Роли героя</h3>
+            <div id="role-tags"></div>
+        </div>
+        
+        <div class="stats-section">
+            <h3>📊 Винрейт по рангам</h3>
+            <div id="rank-stats"></div>
+        </div>
+        
+        <div class="stats-section">
+            <h3>🏆 Общий винрейт</h3>
+            <div id="total-stats"></div>
+        </div>
+
+        <div class="stats-section">
+            <h3>🛒 Сборка героя (по порядку покупки)</h3>
+            <div id="build-stats">
+                <div class="loading-items">Загрузка сборки...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.ready();
+        tg.expand();
+
+        const container = document.getElementById('heroes-container');
+        const searchInput = document.getElementById('search');
+        const roleFiltersEl = document.getElementById('role-filters');
+        let allHeroes = [];
+        let currentRole = "all";
+
+        const RANK_NAMES = { 1:'Herald', 2:'Guardian', 3:'Crusader', 4:'Archon', 5:'Legend', 6:'Ancient', 7:'Divine', 8:'Immortal' };
+        const ROLE_LIST = [
+            { key: "all", label: "Все роли" },
+            { key: "Carry", label: "Carry" },
+            { key: "Support", label: "Support" },
+            { key: "Initiator", label: "Initiator" },
+            { key: "Nuker", label: "Nuker" },
+            { key: "Durable", label: "Durable" }
+        ];
+
+        fetch('https://api.opendota.com/api/heroes')
+            .then(r => r.json())
+            .then(data => { allHeroes = data; renderRoleFilters(); renderHeroes(allHeroes); })
+            .catch(() => { container.innerHTML = 'Ошибка загрузки'; });
+
+        function renderRoleFilters() {
+            roleFiltersEl.innerHTML = '';
+            ROLE_LIST.forEach(r => {
+                const btn = document.createElement('div');
+                btn.className = 'role-btn' + (currentRole === r.key ? ' active' : '');
+                btn.textContent = r.label;
+                btn.onclick = () => {
+                    currentRole = r.key;
+                    renderRoleFilters();
+                    applyFilters();
+                };
+                roleFiltersEl.appendChild(btn);
+            });
+        }
+
+        function applyFilters() {
+            const q = searchInput.value.toLowerCase();
+            const filtered = allHeroes.filter(h => {
+                const matchName = h.localized_name.toLowerCase().includes(q);
+                const matchRole = currentRole === "all" || (h.roles && h.roles.includes(currentRole));
+                return matchName && matchRole;
+            });
+            renderHeroes(filtered);
+        }
+
+        function renderHeroes(heroes) {
+            container.innerHTML = '';
+            heroes.forEach(hero => {
+                const imgName = hero.name.replace('npc_dota_hero_', '');
+                const imgUrl = 'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/' + imgName + '.png';
+                const card = document.createElement('div');
+                card.className = 'hero-card';
+                card.innerHTML = '<img src="' + imgUrl + '"><div class="hero-name">' + hero.localized_name + '</div>';
+                card.onclick = () => showHeroDetail(hero);
+                container.appendChild(card);
+            });
+        }
+
+        function showHeroDetail(hero) {
+            document.getElementById('heroes-list').classList.add('hidden');
+            document.getElementById('hero-detail').classList.add('active');
+
+            const imgName = hero.name.replace('npc_dota_hero_', '');
+            const imgUrl = 'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/' + imgName + '.png';
+            
+            document.getElementById('detail-img').src = imgUrl;
+            document.getElementById('detail-name').textContent = hero.localized_name;
+            document.getElementById('detail-attr').textContent = 'Атрибут: ' + (hero.primary_attr === 'str' ? '💪 Сила' : hero.primary_attr === 'agi' ? '🏃 Ловкость' : hero.primary_attr === 'int' ? '🧠 Интеллект' : '⭐ Универсал');
+
+            // Роли героя (теги)
+            const roles = hero.roles || [];
+            if (roles.length > 0) {
+                document.getElementById('role-tags').innerHTML = roles.map(r => '<span class="role-tag">' + r + '</span>').join('');
+            } else {
+                document.getElementById('role-tags').innerHTML = 'Нет данных';
+            }
+
+            // Винрейт по рангам
+            let rankHTML = '';
+            let totalPicks = 0, totalWins = 0;
+            for (let i = 1; i <= 8; i++) {
+                const picks = hero[i + '_pick'] || 0;
+                const wins = hero[i + '_win'] || 0;
+                totalPicks += picks; totalWins += wins;
+                if (picks > 0) {
+                    const wr = (wins / picks * 100).toFixed(1);
+                    rankHTML += '<div class="rank-row"><span>' + RANK_NAMES[i] + '</span><span>' + wr + '% (' + picks + ' игр)</span></div>';
+                    rankHTML += '<div class="wr-bar"><div class="wr-fill" style="width: ' + wr + '%"></div></div>';
+                }
+            }
+            document.getElementById('rank-stats').innerHTML = rankHTML || 'Нет данных';
+
+            if (totalPicks > 0) {
+                const totalWR = (totalWins / totalPicks * 100).toFixed(1);
+                document.getElementById('total-stats').innerHTML = '<div class="rank-row"><span>Все ранги</span><span><b>' + totalWR + '%</b> (' + totalPicks + ' игр)</span></div><div class="wr-bar"><div class="wr-fill" style="width: ' + totalWR + '%"></div></div>';
+            } else {
+                document.getElementById('total-stats').innerHTML = 'Нет данных';
+            }
+
+            loadBuild(hero.id);
+            
+            // Показываем кнопку "Назад" в Telegram
+            if (tg.BackButton) {
+                tg.BackButton.show();
+                tg.BackButton.onClick(showList);
+            }
+        }
+
+        function loadBuild(heroId) {
+            const buildContainer = document.getElementById('build-stats');
+            buildContainer.innerHTML = '<div class="loading-items">Загрузка сборки...</div>';
+
+            fetch('https://api.opendota.com/api/heroes/' + heroId + '/itemPopularity')
+                .then(r => r.json())
+                .then(data => {
+                    let items = [];
+                    if (Array.isArray(data)) items = data;
+                    else if (data.item_popularity) {
+                        if (Array.isArray(data.item_popularity)) items = data.item_popularity;
+                        else Object.keys(data.item_popularity).forEach(k => {
+                            const it = data.item_popularity[k];
+                            if (typeof it === 'object') { it.item_id = parseInt(k); items.push(it); }
+                        });
+                    }
+                    if (!items.length) { buildContainer.innerHTML = 'Нет данных о сборке'; return; }
+                    items.sort((a, b) => (a.avg_time || 9999) - (b.avg_time || 9999));
+                    const top = items.slice(0, 15);
+                    const early = top.filter(i => (i.avg_time || 0) < 600);
+                    const mid = top.filter(i => (i.avg_time || 0) >= 600 && (i.avg_time || 0) < 1500);
+                    const late = top.filter(i => (i.avg_time || 0) >= 1500);
+                    let html = '';
+                    if (early.length) { html += '<div class="build-phase phase-early"><h4>🟢 Ранняя игра</h4><div class="items-row">'; early.forEach(i => html += renderItemBox(i)); html += '</div></div>'; }
+                    if (mid.length) { html += '<div class="build-phase phase-mid"><h4>🟡 Мид гейм</h4><div class="items-row">'; mid.forEach(i => html += renderItemBox(i)); html += '</div></div>'; }
+                    if (late.length) { html += '<div class="build-phase phase-late"><h4>🔴 Лейт гейм</h4><div class="items-row">'; late.forEach(i => html += renderItemBox(i)); html += '</div></div>'; }
+                    buildContainer.innerHTML = html || 'Нет данных';
+                })
+                .catch(() => { buildContainer.innerHTML = 'Ошибка загрузки сборки'; });
+        }
+
+        function renderItemBox(item) {
+            const itemName = item.item_name || item.name || ('item_' + item.item_id);
+            const displayName = itemName.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+            const wr = item.win_rate ? (item.win_rate * 100).toFixed(1) : '?';
+            const time = item.avg_time ? formatTime(item.avg_time) : '?';
+            const imgName = itemName.replace('item_', '');
+            const imgUrl = 'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/items/' + imgName + '.png';
+            return '<div class="item-box"><img src="' + imgUrl + '" onerror="this.style.display=\'none\'"><div class="item-name">' + displayName + '</div><div class="item-wr">' + wr + '%</div><div class="item-time">⏱ ' + time + '</div></div>';
+        }
+
+        function formatTime(s) { const m = Math.floor(s / 60), sec = Math.floor(s % 60); return m + ':' + (sec < 10 ? '0' : '') + sec; }
+
+        function showList() {
+            document.getElementById('heroes-list').classList.remove('hidden');
+            document.getElementById('hero-detail').classList.remove('active');
+            if (tg.BackButton) tg.BackButton.hide();
+        }
+
+        searchInput.addEventListener('input', applyFilters);
+    </script>
+</body>
+</html>
